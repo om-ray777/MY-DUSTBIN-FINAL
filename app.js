@@ -751,23 +751,91 @@
 
   function adminCustomerTable(rows) {
     if (!rows.length) return `<div class="empty">No customers found.</div>`;
-    return `<div class="tablewrap"><table><thead><tr><th>Customer</th><th>Phone</th><th>Email</th><th>Address</th><th>Category</th><th>Total Bookings</th><th>Completed</th><th>Missed</th><th>Active Complaints</th></tr></thead><tbody>${rows.map(u => {
+    return `<div class="tablewrap"><table><thead><tr><th>Customer</th><th>Phone</th><th>Email</th><th>Category</th><th>Green Points</th><th>Subscription</th><th>Bookings</th><th>Completed</th><th>Missed</th><th>Active Complaints</th><th>Action</th></tr></thead><tbody>${rows.map(u => {
       const ub = db.bookings.filter(b => b.userId === u.id);
       const comp = ub.filter(b => b.status === 'Completed').length;
       const missed = ub.filter(b => b.status === 'Missed Pickup').length;
       const actC = db.complaints.filter(c => c.userId === u.id && c.status !== 'Resolved').length;
-      return `<tr data-search="${esc((u.name + ' ' + (u.email || '') + ' ' + (u.phone || '') + ' ' + (u.address || '')).toLowerCase())}">
-        <td data-label="Customer"><b>${esc(u.name)}</b></td>
+      const sub = db.subscriptions.find(s => s.userId === u.id)?.plan || 'No plan';
+      const pts = u.points || 0;
+      return `<tr data-search="${esc((u.name + ' ' + (u.email || '') + ' ' + (u.phone || '') + ' ' + (u.address || '') + ' ' + (u.area || '') + ' ' + sub).toLowerCase())}">
+        <td data-label="Customer"><b>${esc(u.name)}</b><div class="small muted">${esc(u.area || u.id)}</div></td>
         <td data-label="Phone">${esc(u.phone || '—')}</td>
         <td data-label="Email">${esc(u.email || '—')}</td>
-        <td data-label="Address">${esc(u.address || '—')}</td>
         <td data-label="Category">${esc(u.category || 'Household')}</td>
-        <td data-label="Total Bookings"><b>${ub.length}</b></td>
+        <td data-label="Green Points"><span class="badge Completed">${pts} pts</span></td>
+        <td data-label="Subscription"><span class="badge ${sub !== 'No plan' ? 'Assigned' : ''}">${esc(sub)}</span></td>
+        <td data-label="Bookings"><b>${ub.length}</b></td>
         <td data-label="Completed"><span class="badge Completed">${comp}</span></td>
         <td data-label="Missed"><span class="badge ${missed ? 'Missed Pickup' : ''}">${missed}</span></td>
         <td data-label="Active Complaints"><span class="badge ${actC ? 'Submitted' : ''}">${actC}</span></td>
+        <td data-label="Action"><button type="button" class="soft" onclick="app.adminCustomerDetail('${esc(u.id)}')">View details</button></td>
       </tr>`;
     }).join('')}</tbody></table></div>`;
+  }
+
+  function adminCustomerDetail(userId) {
+    const u = db.users.find(x => x.id === userId && x.role === 'customer');
+    if (!u) return;
+    const ub = db.bookings.filter(b => b.userId === u.id).slice().reverse();
+    const uc = db.complaints.filter(c => c.userId === u.id).slice().reverse();
+    const ur = (db.rewards || []).filter(r => r.userId === u.id).slice().reverse();
+    const sub = db.subscriptions.find(s => s.userId === u.id);
+    const activeB = ub.filter(b => ['Pending', 'Assigned', 'Pickup In Progress'].includes(b.status)).length;
+    const completedB = ub.filter(b => b.status === 'Completed').length;
+    const missedB = ub.filter(b => b.status === 'Missed Pickup').length;
+    const cancelledB = ub.filter(b => b.status === 'Cancelled').length;
+    const activeC = uc.filter(c => c.status !== 'Resolved').length;
+    const pts = u.points || 0;
+
+    modal(`<h2>${esc(u.name)}</h2>
+      <p class="small muted" style="margin:0 0 14px">Customer ID: <b>${esc(u.id)}</b> · ${esc(u.category || 'Household')}</p>
+      <div class="cust-detail-grid">
+        <div><span class="small muted">Phone</span><b>${esc(u.phone || '—')}</b></div>
+        <div><span class="small muted">Email</span><b style="overflow-wrap:anywhere">${esc(u.email || '—')}</b></div>
+        <div><span class="small muted">Area / Locality</span><b>${esc(u.area || '—')}</b></div>
+        <div><span class="small muted">Subscription Plan</span><b>${esc(sub?.plan || 'No active plan')}${sub?.created ? ` (${esc(sub.created)})` : ''}</b></div>
+        <div class="full"><span class="small muted">Residential Address</span><b>${esc(u.address || '—')}</b></div>
+      </div>
+      <div class="stats" style="margin:16px 0">
+        <div class="stat"><div class="num">${pts}</div><div class="label">Green Points</div></div>
+        <div class="stat"><div class="num">${ub.length}</div><div class="label">Total Bookings</div></div>
+        <div class="stat"><div class="num">${activeB}</div><div class="label">Active</div></div>
+        <div class="stat"><div class="num">${completedB}</div><div class="label">Completed</div></div>
+        <div class="stat"><div class="num">${missedB}</div><div class="label">Missed</div></div>
+        <div class="stat"><div class="num">${cancelledB}</div><div class="label">Cancelled</div></div>
+        <div class="stat"><div class="num">${activeC}</div><div class="label">Active Complaints</div></div>
+      </div>
+      <h3 style="margin:16px 0 8px;color:var(--forest)">Green Points Activity (${ur.length})</h3>
+      ${ur.length
+        ? ur.map(r => `<div class="cust-mini-row"><span><b>+${r.points} pts</b> · ${esc(r.type)}${r.bookingId ? ` (${esc(r.bookingId)})` : ''}</span><span class="small muted">${esc(r.date)}</span></div>`).join('')
+        : `<p class="small muted" style="margin:0">No points activity recorded yet (current balance: ${pts} pts).</p>`}
+      <h3 style="margin:18px 0 8px;color:var(--forest)">Bookings (${ub.length})</h3>
+      ${ub.length
+        ? ub.map(b => `<div class="cust-mini-row">
+            <div style="min-width:0">
+              <b>${esc(b.id)}</b> · ${badge(b.status)}
+              <div class="small muted">${esc(b.date)} · ${esc(b.slot)} · ${esc(b.waste)} · ${esc(b.collectorName || 'Unassigned')}</div>
+            </div>
+            <button type="button" class="soft" style="padding:6px 10px;min-height:32px;font-size:12px" onclick="app.openFromCustomer('booking','${esc(b.id)}')">Manage</button>
+          </div>`).join('')
+        : `<p class="small muted" style="margin:0">No bookings yet.</p>`}
+      <h3 style="margin:18px 0 8px;color:var(--forest)">Complaints (${uc.length})</h3>
+      ${uc.length
+        ? uc.map(c => `<div class="cust-mini-row">
+            <div style="min-width:0">
+              <b>${esc(c.id)}</b> · ${badge(c.status)}
+              <div class="small muted">${esc(c.category)} — ${esc(c.description)}</div>
+            </div>
+            <button type="button" class="soft" style="padding:6px 10px;min-height:32px;font-size:12px" onclick="app.openFromCustomer('complaint','${esc(c.id)}')">Manage</button>
+          </div>`).join('')
+        : `<p class="small muted" style="margin:0">No complaints submitted.</p>`}`);
+  }
+
+  function openFromCustomer(kind, id) {
+    document.querySelectorAll('.modalbg').forEach(m => m.remove());
+    if (kind === 'booking') adminDetail(id);
+    if (kind === 'complaint') manageComplaint(id);
   }
 
   function adminPage(page) {
@@ -1430,6 +1498,8 @@
     track,
     cancelBooking,
     adminDetail,
+    adminCustomerDetail,
+    openFromCustomer,
     saveAdminBooking,
     manageComplaint,
     saveComplaint,
