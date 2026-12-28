@@ -154,7 +154,8 @@
     navOpen: false,
     dashMenuOpen: false,
     adminBookingFilter: '',
-    adminComplaintFilter: ''
+    adminComplaintFilter: '',
+    collectorFilter: 'all'
   };
 
   function save() {
@@ -607,6 +608,7 @@
       toast('Collector account missing');
       return;
     }
+    state.collectorFilter = 'all';
     document.querySelectorAll('.modalbg').forEach(m => m.remove());
     setSession(u);
     toast(`Switched to ${u.name} (${u.email})`);
@@ -946,12 +948,22 @@
     </div>`;
   }
 
+  function setCollectorFilter(filter) {
+    state.collectorFilter = filter || 'all';
+    state.page = 'collector';
+    render();
+  }
+
   function collectorPage(page = 'collector') {
     let u = current(),
       cid = u.collectorId || 'COL-001',
       my = db.bookings.filter(b => b.collectorId === cid),
-      todaybook = my.filter(b => b.date === today() && b.status !== 'Completed'),
-      completed = my.filter(b => b.status === 'Completed');
+      todayStr = today(),
+      isDone = s => ['Completed', 'Cancelled', 'Missed Pickup'].includes(s),
+      todayList = my.filter(b => b.date === todayStr && !isDone(b.status)),
+      upcomingList = my.filter(b => b.date > todayStr && !isDone(b.status)),
+      completedList = my.filter(b => b.status === 'Completed'),
+      missedList = my.filter(b => b.status === 'Missed Pickup');
     let body = '';
     if (page === 'collectorprofile') {
       const st = collectorStats(cid);
@@ -963,24 +975,91 @@
             <div><span class="small muted">Demo Email</span><p style="margin:4px 0 0"><b>${esc(u.email)}</b></p></div>
             <div><span class="small muted">Phone</span><p style="margin:4px 0 0"><b>${esc(u.phone || '—')}</b></p></div>
           </div>
-          <div class="stats" style="margin-top:18px;margin-bottom:0">
-            <div class="stat"><div class="num">${st.total}</div><div class="label">Total assigned</div></div>
-            <div class="stat"><div class="num">${st.active}</div><div class="label">Active pickups</div></div>
-            <div class="stat"><div class="num">${st.completed}</div><div class="label">Completed</div></div>
+          <div class="stats stats-clickable" style="margin-top:18px;margin-bottom:0">
+            <button type="button" class="stat stat-btn tone-indigo" onclick="app.setCollectorFilter('all')"><div class="num">${st.total}</div><div class="label">Total assigned</div><span class="stat-open">View →</span></button>
+            <button type="button" class="stat stat-btn tone-teal" onclick="app.setCollectorFilter('today')"><div class="num">${todayList.length}</div><div class="label">Today's assigned</div><span class="stat-open">View →</span></button>
+            <button type="button" class="stat stat-btn tone-emerald" onclick="app.setCollectorFilter('completed')"><div class="num">${st.completed}</div><div class="label">Completed</div><span class="stat-open">View →</span></button>
           </div>
         </div>
         ${collectorSwitcherHtml(cid)}`;
     } else {
-      body = `<div class="dashhead"><div><h1>Collector Dashboard</h1><p class="muted" style="margin:6px 0 0">${esc(u.name)} · ${esc(cid)} · ${esc(u.email)}</p></div></div>
+      const filter = state.collectorFilter || 'all';
+      const filterMap = {
+        all: { title: 'All Assignments', items: my },
+        today: { title: "Today's Assigned Pickups", items: todayList },
+        upcoming: { title: 'Upcoming Pickups', items: upcomingList },
+        completed: { title: 'Completed Pickups', items: completedList },
+        missed: { title: 'Missed Pickups', items: missedList }
+      };
+      const currentView = filterMap[filter] || filterMap.all;
+      const shown = currentView.items.slice().reverse();
+      const cards = [
+        { key: 'today', label: "Today's assigned pickups", count: todayList.length, tone: 'teal' },
+        { key: 'upcoming', label: 'Upcoming pickups', count: upcomingList.length, tone: 'sky' },
+        { key: 'completed', label: 'Completed', count: completedList.length, tone: 'emerald' },
+        { key: 'missed', label: 'Missed pickups', count: missedList.length, tone: 'danger' }
+      ];
+      body = `<div class="dashhead">
+          <div>
+            <h1>Collector Dashboard</h1>
+            <p class="muted" style="margin:6px 0 0">${esc(u.name)} · ${esc(cid)} · ${esc(u.email)}</p>
+          </div>
+        </div>
         ${collectorSwitcherHtml(cid)}
-        <div class="stats" style="margin-top:18px"><div class="stat"><div class="num">${todaybook.length}</div><div class="label">Today's assigned pickups</div></div><div class="stat"><div class="num">${my.filter(b => b.status !== 'Completed' && b.date > today()).length}</div><div class="label">Upcoming pickups</div></div><div class="stat"><div class="num">${completed.length}</div><div class="label">Completed</div></div></div>
-        <h2>My assignments</h2>${my.length ? my.slice().reverse().map(b => collectorCard(b)).join('') : `<div class="empty">No pickups assigned to ${esc(u.name)} (${esc(cid)}) yet.</div>`}`;
+        <div class="stats stats-clickable" style="margin-top:18px">
+          ${cards.map(c => `<button type="button" class="stat stat-btn tone-${c.tone} ${filter === c.key ? 'active-filter' : ''}" onclick="app.setCollectorFilter('${c.key}')">
+            <div class="num">${c.count}</div>
+            <div class="label">${c.label}</div>
+            <span class="stat-open">${filter === c.key ? 'Showing ✓' : 'View →'}</span>
+          </button>`).join('')}
+        </div>
+        <div class="between" style="margin-bottom:12px">
+          <h2 style="margin:0">${esc(currentView.title)} (${shown.length})</h2>
+          ${filter !== 'all' ? `<button type="button" class="outline" onclick="app.setCollectorFilter('all')">Show all (${my.length})</button>` : ''}
+        </div>
+        <div class="admin-filter-pills">
+          <button type="button" class="filter-pill ${filter === 'all' ? 'active' : ''}" onclick="app.setCollectorFilter('all')">All (${my.length})</button>
+          <button type="button" class="filter-pill ${filter === 'today' ? 'active' : ''}" onclick="app.setCollectorFilter('today')">Today (${todayList.length})</button>
+          <button type="button" class="filter-pill ${filter === 'upcoming' ? 'active' : ''}" onclick="app.setCollectorFilter('upcoming')">Upcoming (${upcomingList.length})</button>
+          <button type="button" class="filter-pill ${filter === 'completed' ? 'active' : ''}" onclick="app.setCollectorFilter('completed')">Completed (${completedList.length})</button>
+          <button type="button" class="filter-pill ${filter === 'missed' ? 'active' : ''}" onclick="app.setCollectorFilter('missed')">Missed (${missedList.length})</button>
+        </div>
+        <div class="filter-bar" style="margin-bottom:16px">
+          <input id="collectorSearch" placeholder="Search booking ID, customer name, or address">
+        </div>
+        <div id="collectorCards" class="collector-grid">
+          ${shown.length ? shown.map(b => collectorCard(b)).join('') : `<div class="empty panel" style="grid-column:1/-1">No ${filter === 'all' ? 'pickups assigned to ' + esc(u.name) + ' (' + esc(cid) + ')' : esc(currentView.title.toLowerCase())} yet.</div>`}
+        </div>`;
     }
     return dashShell([['collector', '▦ My pickups'], ['collectorprofile', '♙ Collector profile']], page, body);
   }
 
   function collectorCard(b) {
-    return `<div class="card" style="margin:12px 0"><div class="between"><b>${esc(b.id)}</b>${badge(b.status)}</div><p><b>${esc(b.date)} · ${esc(b.slot)}</b></p><p>${esc(b.name)} · ${esc(b.phone)}</p><p>📍 ${esc(b.address)}</p><p>${esc(b.waste)} · ${esc(b.type)}</p><div class="row" style="margin-bottom:12px">${b.status === 'Assigned' ? `<button class="primary" onclick="app.collectorAction('${b.id}','accept')">Accept pickup</button>` : ''}${b.status === 'Assigned' || b.status === 'Pending' ? `<button class="soft" onclick="app.collectorAction('${b.id}','start')">Start pickup</button>` : ''}${b.status === 'Pickup In Progress' ? `<button class="primary" onclick="app.verify('${b.id}')">Complete with OTP</button><button class="danger" onclick="app.collectorAction('${b.id}','missed')">Report missed</button>` : ''}</div><div class="field"><label>Pickup notes</label><textarea id="notes-${b.id}" placeholder="Notes for this pickup">${esc(b.collectorNotes || '')}</textarea><button class="outline" onclick="app.saveCollectorNotes('${b.id}')">Save notes</button></div></div>`;
+    const hasNotes = Boolean((b.collectorNotes || '').trim());
+    return `<div class="card collector-card" data-search="${esc((b.id + ' ' + b.name + ' ' + b.address + ' ' + b.waste).toLowerCase())}">
+      <div class="between" style="margin-bottom:8px">
+        <b style="color:var(--forest)">${esc(b.id)}</b>
+        ${badge(b.status)}
+      </div>
+      <div class="collector-meta">
+        <div><b>${esc(b.date)}</b> · ${esc(b.slot)}</div>
+        <div>👤 ${esc(b.name)} · ${esc(b.phone)}</div>
+        <div>📍 ${esc(b.address)}</div>
+        <div>♻ ${esc(b.waste)} · ${esc(b.type)}</div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        ${b.status === 'Assigned' ? `<button class="primary" onclick="app.collectorAction('${b.id}','accept')">Accept pickup</button>` : ''}
+        ${b.status === 'Assigned' || b.status === 'Pending' ? `<button class="soft" onclick="app.collectorAction('${b.id}','start')">Start pickup</button>` : ''}
+        ${b.status === 'Pickup In Progress' ? `<button class="primary" onclick="app.verify('${b.id}')">Complete with OTP</button><button class="danger" onclick="app.collectorAction('${b.id}','missed')">Report missed</button>` : ''}
+      </div>
+      <details class="notes-toggle" ${hasNotes ? 'open' : ''}>
+        <summary>📝 Pickup notes${hasNotes ? ' (saved)' : ' (add optional note)'}</summary>
+        <div class="field" style="margin-top:8px;margin-bottom:0">
+          <textarea id="notes-${b.id}" placeholder="Notes for this pickup" style="min-height:68px">${esc(b.collectorNotes || '')}</textarea>
+          <button type="button" class="outline" style="margin-top:8px;align-self:flex-start" onclick="app.saveCollectorNotes('${b.id}')">Save notes</button>
+        </div>
+      </details>
+    </div>`;
   }
 
   function verify(id) {
@@ -1211,6 +1290,14 @@
       });
     }
 
+    let colSearch = $('#collectorSearch');
+    if (colSearch) {
+      colSearch.addEventListener('input', () => {
+        const q = colSearch.value.toLowerCase();
+        $('#collectorCards')?.querySelectorAll('.collector-card').forEach(el => el.classList.toggle('hide', !el.dataset.search.includes(q)));
+      });
+    }
+
     let cs = $('#complaintSearch'), cfilt = $('#complaintFilter');
     if (cs || cfilt) {
       let run = () => $('#complaintTable')?.querySelectorAll('tr[data-search]').forEach(el => el.classList.toggle('hide', !el.dataset.search.includes((cs?.value || '').toLowerCase())));
@@ -1339,6 +1426,7 @@
     logout,
     page,
     openAdminView,
+    setCollectorFilter,
     track,
     cancelBooking,
     adminDetail,
