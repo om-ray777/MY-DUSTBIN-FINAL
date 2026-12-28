@@ -1,10 +1,44 @@
 (() => {
   const KEY = 'mydustbin_v1';
   const COLS = [
-    { id: 'COL-001', name: 'Raj Kumar', email: 'raj' },
-    { id: 'COL-002', name: 'Aman Singh', email: 'aman' },
-    { id: 'COL-003', name: 'Rahul Verma', email: 'rahul' }
+    { id: 'COL-001', name: 'Raj Kumar', email: 'raj@mydustbin.demo', phone: '9000000001' },
+    { id: 'COL-002', name: 'Aman Singh', email: 'aman@mydustbin.demo', phone: '9000000002' },
+    { id: 'COL-003', name: 'Rahul Verma', email: 'rahul@mydustbin.demo', phone: '9000000003' }
   ];
+
+  function collectorUsers() {
+    return COLS.map(c => ({
+      id: 'collector-' + c.id,
+      name: c.name,
+      email: c.email,
+      password: 'demo123',
+      phone: c.phone,
+      role: 'collector',
+      collectorId: c.id
+    }));
+  }
+
+  function ensureCollectorAccounts(data) {
+    if (!data || !Array.isArray(data.users)) return fresh();
+    data.collectors = COLS.map(c => ({ ...c }));
+    const oldSession = data.session === 'collector';
+    data.users = data.users.filter(u => u.id !== 'collector');
+    collectorUsers().forEach(cu => {
+      const existing = data.users.find(u => u.role === 'collector' && (u.collectorId === cu.collectorId || u.id === cu.id));
+      if (existing) {
+        existing.id = cu.id;
+        existing.name = cu.name;
+        existing.email = cu.email;
+        existing.phone = cu.phone;
+        existing.password = existing.password || cu.password;
+        existing.collectorId = cu.collectorId;
+      } else {
+        data.users.push(cu);
+      }
+    });
+    if (oldSession) data.session = 'collector-COL-001';
+    return data;
+  }
 
   const SEG_CATEGORIES = {
     wet: {
@@ -86,7 +120,9 @@
 
   function load() {
     try {
-      return JSON.parse(localStorage.getItem(KEY)) || fresh();
+      const parsed = JSON.parse(localStorage.getItem(KEY));
+      if (!parsed) return fresh();
+      return ensureCollectorAccounts(parsed);
     } catch {
       return fresh();
     }
@@ -97,10 +133,10 @@
       users: [
         { id: 'demo-customer', name: 'Demo Customer', phone: '9876543210', email: 'customer@mydustbin.demo', password: 'demo123', address: '12 Green Park Road', area: 'Green Park', category: 'Household', role: 'customer', points: 30 },
         { id: 'admin', name: 'Demo Admin', email: 'admin@mydustbin.demo', password: 'admin123', role: 'admin' },
-        { id: 'collector', name: 'Demo Collector', email: 'collector@mydustbin.demo', password: 'demo123', role: 'collector', collectorId: 'COL-001' }
+        ...collectorUsers()
       ],
       bookings: [],
-      collectors: COLS.map(c => ({ ...c, phone: '900000000' + c.id.slice(-1) })),
+      collectors: COLS.map(c => ({ ...c })),
       complaints: [],
       subscriptions: [],
       rewards: [],
@@ -116,7 +152,9 @@
     segQuery: '',
     segResult: null,
     navOpen: false,
-    dashMenuOpen: false
+    dashMenuOpen: false,
+    adminBookingFilter: '',
+    adminComplaintFilter: ''
   };
 
   function save() {
@@ -326,7 +364,7 @@
     return `${header()}
     <section id="home" class="hero">
       <div>
-        <span class="eyebrow hero-eyebrow"><span class="pulse-dot" aria-hidden="true"></span>A cleaner neighbourhood starts here</span>
+        <span class="eyebrow hero-eyebrow">A cleaner neighbourhood starts here</span>
         <h1>Reliable Garbage Collection, <span class="grad-text">Right at Your Doorstep.</span></h1>
         <p>Book scheduled or extra garbage pickups, track your collection status, and help build cleaner communities with MY DUSTBIN.</p>
         <div class="hero-cta">
@@ -475,9 +513,43 @@
     toast(`Demo placeholder: ${channel} support link will be connected here.`);
   }
 
+  function collectorStats(cid) {
+    const list = db.bookings.filter(b => b.collectorId === cid);
+    return {
+      total: list.length,
+      active: list.filter(b => !['Completed', 'Cancelled'].includes(b.status)).length,
+      completed: list.filter(b => b.status === 'Completed').length
+    };
+  }
+
   function demoPanel() {
     closeNav();
-    modal(`<h2>Demo Access</h2><p>Choose an account to explore the prototype.</p><div class="demo-panel"><p><b>Customer</b> · customer@mydustbin.demo · demo123</p><p><b>Admin</b> · admin@mydustbin.demo · admin123</p><p><b>Collector</b> · collector@mydustbin.demo · demo123</p></div><div class="row" style="margin-top:15px"><button class="primary" onclick="app.quick('customer')">Login as Customer</button><button class="dark" onclick="app.quick('admin')">Login as Admin</button><button class="outline" onclick="app.quick('collector')">Login as Collector</button></div>`);
+    const colRows = COLS.map(c => {
+      const st = collectorStats(c.id);
+      const countText = st.total ? `${st.total} assigned (${st.active} active)` : '0 assigned';
+      return `<div class="collector-demo-row">
+        <div>
+          <b>${esc(c.name)}</b> <span class="small muted">(${esc(c.id)})</span>
+          <div class="small muted">${esc(c.email)} · demo123</div>
+        </div>
+        <div class="row" style="gap:8px">
+          <span class="badge ${st.active ? 'Assigned' : ''}">${countText}</span>
+          <button type="button" class="soft" style="padding:7px 12px;min-height:34px;font-size:13px" onclick="app.quickCollector('${c.id}')">Login</button>
+        </div>
+      </div>`;
+    }).join('');
+    modal(`<h2>Demo Access</h2>
+      <p class="muted" style="margin-top:0">Choose an account to explore the prototype. All 3 collector demo accounts show their live assigned pickup counts.</p>
+      <div class="demo-panel">
+        <p style="margin:0 0 8px"><b>Customer</b> · customer@mydustbin.demo · demo123</p>
+        <p style="margin:0"><b>Admin</b> · admin@mydustbin.demo · admin123</p>
+      </div>
+      <div class="row" style="margin:14px 0 18px">
+        <button class="primary" onclick="app.quick('customer')">Login as Customer</button>
+        <button class="dark" onclick="app.quick('admin')">Login as Admin</button>
+      </div>
+      <h3 style="margin:0 0 10px;color:var(--forest);font-family:Manrope,sans-serif">Demo Collectors (Login by Collector Email)</h3>
+      <div class="collector-demo-list">${colRows}</div>`);
   }
 
   function modal(html) {
@@ -506,7 +578,8 @@
         setSession(u);
         toast('Account created');
       } else {
-        let u = db.users.find(x => x.email === email && x.password === pw);
+        const lookupEmail = email === 'collector@mydustbin.demo' ? 'raj@mydustbin.demo' : email;
+        let u = db.users.find(x => x.email === lookupEmail && x.password === pw);
         if (!u) {
           toast('Incorrect email or password');
           return;
@@ -518,7 +591,7 @@
   }
 
   function quick(role) {
-    let email = role === 'customer' ? 'customer@mydustbin.demo' : role === 'admin' ? 'admin@mydustbin.demo' : 'collector@mydustbin.demo';
+    let email = role === 'customer' ? 'customer@mydustbin.demo' : role === 'admin' ? 'admin@mydustbin.demo' : 'raj@mydustbin.demo';
     let u = db.users.find(x => x.email === email);
     if (!u) {
       toast('Demo account missing');
@@ -526,6 +599,17 @@
     }
     document.querySelectorAll('.modalbg').forEach(m => m.remove());
     setSession(u);
+  }
+
+  function quickCollector(cid) {
+    let u = db.users.find(x => x.role === 'collector' && x.collectorId === cid);
+    if (!u) {
+      toast('Collector account missing');
+      return;
+    }
+    document.querySelectorAll('.modalbg').forEach(m => m.remove());
+    setSession(u);
+    toast(`Switched to ${u.name} (${u.email})`);
   }
 
   function dashShell(nav, active, body) {
@@ -588,14 +672,27 @@
   }
 
   function bookingCard(b) {
-    return `<div class="card booking" data-search="${esc((b.id + ' ' + b.address).toLowerCase())}" data-status="${esc(b.status)}"><div><div class="between"><b>${esc(b.id)}</b>${badge(b.status)}</div><p class="small muted">Pickup ${esc(b.date)} · ${esc(b.slot)}</p><p><b>${esc(b.waste)}</b> · ${esc(b.type)}</p><p class="small">📍 ${esc(b.address)}</p><p class="small">Collector: ${esc(b.collectorName || 'Awaiting assignment')}</p></div><div class="row"><button class="soft" onclick="app.track('${b.id}')">Track</button>${b.status === 'Pending' ? `<button class="danger" onclick="app.cancelBooking('${b.id}')">Cancel</button>` : ''}</div></div>`;
+    const isMissed = b.status === 'Missed Pickup';
+    const actions = isMissed
+      ? `<span class="small" style="color:#be123c;font-weight:700">Pickup missed</span>`
+      : `<button class="soft" onclick="app.track('${b.id}')">Track</button>${b.status === 'Pending' ? `<button class="danger" onclick="app.cancelBooking('${b.id}')">Cancel</button>` : ''}`;
+    return `<div class="card booking" data-search="${esc((b.id + ' ' + b.address).toLowerCase())}" data-status="${esc(b.status)}"><div><div class="between"><b>${esc(b.id)}</b>${badge(b.status)}</div><p class="small muted">Pickup ${esc(b.date)} · ${esc(b.slot)}</p><p><b>${esc(b.waste)}</b> · ${esc(b.type)}</p><p class="small">📍 ${esc(b.address)}</p><p class="small">Collector: ${esc(b.collectorName || 'Awaiting assignment')}</p></div><div class="row">${actions}</div></div>`;
   }
 
   function track(id) {
     let b = db.bookings.find(x => x.id === id);
     if (!b) return;
-    let states = ['Pending', 'Assigned', 'Pickup In Progress', 'Completed'], history = b.history || [];
-    modal(`<h2>Pickup tracking</h2><p><b>${esc(b.id)}</b> · ${badge(b.status)}</p><p>${esc(b.address)} · ${esc(b.date)} · ${esc(b.slot)}</p><p>Collector: ${esc(b.collectorName || 'Your pickup is awaiting collector assignment.')}${b.collectorPhone ? ` · ${esc(b.collectorPhone)}` : ''}</p><div class="timeline">${states.map(s => `<div class="step ${history.some(h => h.status === s) ? 'done' : ''}">${history.some(h => h.status === s) ? '✓' : '○'} ${s}</div>`).join('')}</div><h3>Status history</h3>${history.map(h => `<p class="small">${esc(h.status)} · ${esc(h.time)}</p>`).join('') || '<p class="muted">No updates yet.</p>'}<p class="small muted">No live GPS tracking is simulated.</p>`);
+    let history = b.history || [];
+    let isMissed = b.status === 'Missed Pickup' || history.some(h => h.status === 'Missed Pickup');
+    let states = isMissed
+      ? ['Pending', 'Assigned', ...(history.some(h => h.status === 'Pickup In Progress') ? ['Pickup In Progress'] : []), 'Missed Pickup']
+      : ['Pending', 'Assigned', 'Pickup In Progress', 'Completed'];
+    modal(`<h2>Pickup tracking</h2><p><b>${esc(b.id)}</b> · ${badge(b.status)}</p><p>${esc(b.address)} · ${esc(b.date)} · ${esc(b.slot)}</p><p>Collector: ${esc(b.collectorName || 'Your pickup is awaiting collector assignment.')}${b.collectorPhone ? ` · ${esc(b.collectorPhone)}` : ''}</p><div class="timeline">${states.map(s => {
+      const reached = history.some(h => h.status === s) || (s === 'Assigned' && Boolean(b.collectorId)) || (s === 'Missed Pickup' && b.status === 'Missed Pickup');
+      const cls = s === 'Missed Pickup' && reached ? 'missed' : reached ? 'done' : '';
+      const icon = s === 'Missed Pickup' && reached ? '✕' : reached ? '✓' : '○';
+      return `<div class="step ${cls}">${icon} ${s}</div>`;
+    }).join('')}</div><h3>Status history</h3>${history.map(h => `<p class="small">${esc(h.status)} · ${esc(h.time)}</p>`).join('') || '<p class="muted">No updates yet.</p>'}<p class="small muted">No live GPS tracking is simulated.</p>`);
   }
 
   function cancelBooking(id) {
@@ -624,28 +721,178 @@
   }
 
   function educationPage(u) {
-    return `<h1>Segregation & Green Points</h1><div class="panel"><div class="greenpoints">${u.points || 0} Green Points</div><p class="small muted">Proposed rewards system for pilot demonstration, not redeemable.</p><p>Correct segregation: +10 Green Points · Referral: +20 Green Points</p><button class="soft" onclick="app.reward()">Demo: log correct segregation (+10)</button></div>${segregationWidget()}<p class="notice" style="margin-top:16px">Special, hazardous, biomedical and construction waste are excluded from the regular service.</p>`;
+    const myRewards = (db.rewards || []).filter(r => r.userId === u.id).slice(-5).reverse();
+    const historyHtml = myRewards.length
+      ? `<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><strong class="small" style="color:var(--forest)">Recent points activity</strong>${myRewards.map(r => `<p class="small muted" style="margin:6px 0 0">+${r.points} pts · ${esc(r.type)}${r.bookingId ? ` (${esc(r.bookingId)})` : ''} · ${esc(r.date)}</p>`).join('')}</div>`
+      : '';
+    return `<h1>Segregation & Green Points</h1><div class="panel"><div class="greenpoints">${u.points || 0} Green Points</div><p class="small muted">Proposed rewards system for pilot demonstration, not redeemable.</p><p style="margin-bottom:0"><b>+10 Green Points</b> are automatically added whenever your pickup booking is completed.</p>${historyHtml}</div>${segregationWidget()}<p class="notice" style="margin-top:16px">Special, hazardous, biomedical and construction waste are excluded from the regular service.</p>`;
   }
 
   const adminNav = [
     ['admin', '▦ Overview'],
     ['adminbookings', '▤ Bookings'],
+    ['admincustomers', '♙ Customers'],
     ['admincomplaints', '✉ Complaints'],
     ['admindemo', '⚙ Demo Data']
   ];
+
+  const BOOKING_STATUSES = ['Pending', 'Assigned', 'Pickup In Progress', 'Completed', 'Missed Pickup', 'Cancelled'];
+
+  function openAdminView(target, filter = '') {
+    if (target === 'adminbookings') state.adminBookingFilter = filter;
+    if (target === 'admincomplaints') state.adminComplaintFilter = filter;
+    state.page = target;
+    state.dashMenuOpen = false;
+    render();
+    window.scrollTo({ top: 0 });
+  }
+
+  function adminCustomerTable(rows) {
+    if (!rows.length) return `<div class="empty">No customers found.</div>`;
+    return `<div class="tablewrap"><table><thead><tr><th>Customer</th><th>Phone</th><th>Email</th><th>Address</th><th>Category</th><th>Total Bookings</th><th>Completed</th><th>Missed</th><th>Active Complaints</th></tr></thead><tbody>${rows.map(u => {
+      const ub = db.bookings.filter(b => b.userId === u.id);
+      const comp = ub.filter(b => b.status === 'Completed').length;
+      const missed = ub.filter(b => b.status === 'Missed Pickup').length;
+      const actC = db.complaints.filter(c => c.userId === u.id && c.status !== 'Resolved').length;
+      return `<tr data-search="${esc((u.name + ' ' + (u.email || '') + ' ' + (u.phone || '') + ' ' + (u.address || '')).toLowerCase())}">
+        <td data-label="Customer"><b>${esc(u.name)}</b></td>
+        <td data-label="Phone">${esc(u.phone || '—')}</td>
+        <td data-label="Email">${esc(u.email || '—')}</td>
+        <td data-label="Address">${esc(u.address || '—')}</td>
+        <td data-label="Category">${esc(u.category || 'Household')}</td>
+        <td data-label="Total Bookings"><b>${ub.length}</b></td>
+        <td data-label="Completed"><span class="badge Completed">${comp}</span></td>
+        <td data-label="Missed"><span class="badge ${missed ? 'Missed Pickup' : ''}">${missed}</span></td>
+        <td data-label="Active Complaints"><span class="badge ${actC ? 'Submitted' : ''}">${actC}</span></td>
+      </tr>`;
+    }).join('')}</tbody></table></div>`;
+  }
 
   function adminPage(page) {
     let b = db.bookings,
       c = db.complaints,
       users = db.users.filter(u => u.role === 'customer'),
-      activec = c.filter(x => x.status !== 'Resolved').length;
+      activec = c.filter(x => x.status !== 'Resolved').length,
+      missedCount = b.filter(x => x.status === 'Missed Pickup').length,
+      pendingCount = b.filter(x => x.status === 'Pending').length,
+      assignedCount = b.filter(x => x.status === 'Assigned').length,
+      progressCount = b.filter(x => x.status === 'Pickup In Progress').length,
+      completedCount = b.filter(x => x.status === 'Completed').length,
+      cancelledCount = b.filter(x => x.status === 'Cancelled').length;
     let content;
     if (page === 'admin') {
-      content = `<div class="dashhead"><h1>Admin overview</h1><button class="soft" onclick="app.page('admindemo')">Demo data tools</button></div><div class="stats">${[['Customers', users.length], ['Bookings', b.length], ['Pending', b.filter(x => x.status === 'Pending').length], ['Assigned', b.filter(x => x.status === 'Assigned').length], ['Completed', b.filter(x => x.status === 'Completed').length], ['Active complaints', activec]].map(x => `<div class="stat"><div class="num">${x[1]}</div><div class="label">${x[0]}</div></div>`).join('')}</div><div class="panel"><h3 style="margin-top:0;color:var(--forest)">Booking status distribution</h3>${['Pending', 'Assigned', 'Pickup In Progress', 'Completed', 'Cancelled', 'Missed Pickup'].map(s => { let n = b.filter(x => x.status === s).length; return `<div class="dist-row"><span class="dist-label">${s} (${n})</span><span class="chartbar"><span style="width:${b.length ? Math.round(n / b.length * 100) : 0}%"></span></span></div>`; }).join('')}</div><h2>Recent bookings</h2>${adminBookingTable(b.slice(-5).reverse())}`;
+      const overviewCards = [
+        { label: 'Customers', count: users.length, tone: 'teal', action: `app.openAdminView('admincustomers')` },
+        { label: 'Total Bookings', count: b.length, tone: 'indigo', action: `app.openAdminView('adminbookings','')` },
+        { label: 'Pending', count: pendingCount, tone: 'amber', action: `app.openAdminView('adminbookings','Pending')` },
+        { label: 'Assigned', count: assignedCount, tone: 'sky', action: `app.openAdminView('adminbookings','Assigned')` },
+        { label: 'In Progress', count: progressCount, tone: 'teal', action: `app.openAdminView('adminbookings','Pickup In Progress')` },
+        { label: 'Completed', count: completedCount, tone: 'emerald', action: `app.openAdminView('adminbookings','Completed')` },
+        { label: 'Missed Pickup', count: missedCount, tone: 'danger', action: `app.openAdminView('adminbookings','Missed Pickup')` },
+        { label: 'Cancelled', count: cancelledCount, tone: 'muted', action: `app.openAdminView('adminbookings','Cancelled')` },
+        { label: 'Active Complaints', count: activec, tone: 'danger', action: `app.openAdminView('admincomplaints','Active')` }
+      ];
+      content = `<div class="dashhead">
+          <div>
+            <h1>Admin overview</h1>
+            <p class="small muted" style="margin:4px 0 0">Click any card or status bar below to open its separate filtered view.</p>
+          </div>
+          <button class="soft" onclick="app.page('admindemo')">Demo data tools</button>
+        </div>
+        <div class="stats stats-clickable">
+          ${overviewCards.map(card => `<button type="button" class="stat stat-btn tone-${card.tone}" onclick="${card.action}">
+            <div class="num">${card.count}</div>
+            <div class="label">${card.label}</div>
+            <span class="stat-open">View →</span>
+          </button>`).join('')}
+        </div>
+        <div class="panel">
+          <div class="between" style="margin-bottom:8px">
+            <h3 style="margin:0;color:var(--forest)">Booking status distribution</h3>
+            <span class="small muted">Click a status to inspect records</span>
+          </div>
+          ${BOOKING_STATUSES.map(s => {
+            let n = b.filter(x => x.status === s).length;
+            return `<button type="button" class="dist-row dist-btn" onclick="app.openAdminView('adminbookings','${s}')">
+              <span class="dist-label">${s} (${n})</span>
+              <span class="chartbar"><span style="width:${b.length ? Math.round(n / b.length * 100) : 0}%"></span></span>
+            </button>`;
+          }).join('')}
+        </div>
+        <div class="between" style="margin:22px 0 12px">
+          <h2 style="margin:0">Recent bookings</h2>
+          <button type="button" class="outline" onclick="app.openAdminView('adminbookings','')">View all bookings →</button>
+        </div>
+        ${adminBookingTable(b.slice(-5).reverse())}`;
     } else if (page === 'adminbookings') {
-      content = `<div class="dashhead"><h1>Booking management</h1></div><div class="filter-bar"><input id="adminSearch" placeholder="Search ID, customer, address"><select id="adminFilter" class="statusselect"><option value="">All statuses</option>${['Pending', 'Assigned', 'Pickup In Progress', 'Completed', 'Cancelled', 'Missed Pickup'].map(s => `<option>${s}</option>`).join('')}</select><input id="adminDate" type="date" class="statusselect"></div><div id="adminTable" style="margin-top:15px">${adminBookingTable(b.slice().reverse())}</div>`;
+      const bf = state.adminBookingFilter || '';
+      const filteredBookings = bf ? b.filter(x => x.status === bf) : b;
+      const heading = bf ? `${bf} Bookings (${filteredBookings.length})` : `All Bookings (${b.length})`;
+      content = `<div class="dashhead">
+          <div>
+            <h1>${esc(heading)}</h1>
+            <p class="small muted" style="margin:4px 0 0">${bf ? `Showing only bookings marked as ${esc(bf)}.` : 'Manage and filter all customer pickup bookings.'}</p>
+          </div>
+          <button type="button" class="outline" onclick="app.page('admin')">← Back to Overview</button>
+        </div>
+        <div class="admin-filter-pills">
+          <button type="button" class="filter-pill ${!bf ? 'active' : ''}" onclick="app.openAdminView('adminbookings','')">All (${b.length})</button>
+          ${BOOKING_STATUSES.map(s => `<button type="button" class="filter-pill ${bf === s ? 'active' : ''}" onclick="app.openAdminView('adminbookings','${s}')">${s} (${b.filter(x => x.status === s).length})</button>`).join('')}
+        </div>
+        <div class="filter-bar">
+          <input id="adminSearch" placeholder="Search ID, customer, address">
+          <select id="adminFilter" class="statusselect">
+            <option value="" ${!bf ? 'selected' : ''}>All statuses</option>
+            ${BOOKING_STATUSES.map(s => `<option ${bf === s ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>
+          <input id="adminDate" type="date" class="statusselect">
+        </div>
+        <div id="adminTable" style="margin-top:15px">${adminBookingTable(filteredBookings.slice().reverse())}</div>`;
+    } else if (page === 'admincustomers') {
+      content = `<div class="dashhead">
+          <div>
+            <h1>Customers (${users.length})</h1>
+            <p class="small muted" style="margin:4px 0 0">Registered customer accounts with booking and complaint counts.</p>
+          </div>
+          <button type="button" class="outline" onclick="app.page('admin')">← Back to Overview</button>
+        </div>
+        <div class="filter-bar" style="margin-bottom:15px">
+          <input id="customerSearch" placeholder="Search name, phone, email, or address">
+        </div>
+        <div id="customerTable">${adminCustomerTable(users)}</div>`;
     } else if (page === 'admincomplaints') {
-      content = `<h1>Complaint management</h1><div class="filter-bar"><input id="complaintSearch" placeholder="Search complaints"><select id="complaintFilter" class="statusselect"><option value="">All statuses</option>${['Submitted', 'Under Review', 'Resolved'].map(s => `<option>${s}</option>`).join('')}</select></div><div id="complaintTable" style="margin-top:15px">${complaintTable(c.slice().reverse())}</div>`;
+      const cf = state.adminComplaintFilter || '';
+      const filteredComplaints = cf === 'Active'
+        ? c.filter(x => x.status !== 'Resolved')
+        : cf
+          ? c.filter(x => x.status === cf)
+          : c;
+      const heading = cf === 'Active'
+        ? `Active Complaints (${filteredComplaints.length})`
+        : cf
+          ? `${cf} Complaints (${filteredComplaints.length})`
+          : `All Complaints (${c.length})`;
+      content = `<div class="dashhead">
+          <div>
+            <h1>${esc(heading)}</h1>
+            <p class="small muted" style="margin:4px 0 0">${cf === 'Active' ? 'Submitted and under-review complaints awaiting resolution.' : 'Track and resolve customer complaints.'}</p>
+          </div>
+          <button type="button" class="outline" onclick="app.page('admin')">← Back to Overview</button>
+        </div>
+        <div class="admin-filter-pills">
+          <button type="button" class="filter-pill ${!cf ? 'active' : ''}" onclick="app.openAdminView('admincomplaints','')">All (${c.length})</button>
+          <button type="button" class="filter-pill ${cf === 'Active' ? 'active' : ''}" onclick="app.openAdminView('admincomplaints','Active')">Active (${activec})</button>
+          ${['Submitted', 'Under Review', 'Resolved'].map(s => `<button type="button" class="filter-pill ${cf === s ? 'active' : ''}" onclick="app.openAdminView('admincomplaints','${s}')">${s} (${c.filter(x => x.status === s).length})</button>`).join('')}
+        </div>
+        <div class="filter-bar">
+          <input id="complaintSearch" placeholder="Search complaints">
+          <select id="complaintFilter" class="statusselect">
+            <option value="" ${!cf ? 'selected' : ''}>All statuses</option>
+            <option value="Active" ${cf === 'Active' ? 'selected' : ''}>Active (Unresolved)</option>
+            ${['Submitted', 'Under Review', 'Resolved'].map(s => `<option ${cf === s ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>
+        </div>
+        <div id="complaintTable" style="margin-top:15px">${complaintTable(filteredComplaints.slice().reverse())}</div>`;
     } else content = adminDemo();
     return dashShell(adminNav, page, content);
   }
@@ -658,7 +905,7 @@
   function adminDetail(id) {
     let b = db.bookings.find(x => x.id === id);
     if (!b) return;
-    modal(`<h2>Manage booking ${esc(b.id)}</h2><p>${esc(b.name)} · ${esc(b.phone)}</p><p>${esc(b.address)} · ${esc(b.date)} · ${esc(b.slot)}</p><div class="field"><label>Assign collector</label><select id="assignSelect"><option value="">Unassigned</option>${db.collectors.map(c => `<option value="${c.id}" ${b.collectorId === c.id ? 'selected' : ''}>${esc(c.name)} (${c.id})</option>`).join('')}</select></div><div class="field"><label>Status</label><select id="statusSelect">${['Pending', 'Assigned', 'Pickup In Progress', 'Completed', 'Cancelled', 'Missed Pickup'].map(s => `<option ${b.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div><div class="field"><label>Admin notes</label><textarea id="adminNotes">${esc(b.adminNotes || '')}</textarea></div><button class="primary" onclick="app.saveAdminBooking('${b.id}')">Save changes</button><h3>History</h3>${(b.history || []).map(h => `<p class="small">${esc(h.status)} · ${esc(h.time)}</p>`).join('')}`);
+    modal(`<h2>Manage booking ${esc(b.id)}</h2><p>${esc(b.name)} · ${esc(b.phone)}</p><p>${esc(b.address)} · ${esc(b.date)} · ${esc(b.slot)}</p><div class="field"><label>Assign collector</label><select id="assignSelect"><option value="">Unassigned</option>${db.collectors.map(c => `<option value="${c.id}" ${b.collectorId === c.id ? 'selected' : ''}>${esc(c.name)} (${c.id} · ${esc(c.email)})</option>`).join('')}</select></div><div class="field"><label>Status</label><select id="statusSelect">${['Pending', 'Assigned', 'Pickup In Progress', 'Completed', 'Cancelled', 'Missed Pickup'].map(s => `<option ${b.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div><div class="field"><label>Admin notes</label><textarea id="adminNotes">${esc(b.adminNotes || '')}</textarea></div><button class="primary" onclick="app.saveAdminBooking('${b.id}')">Save changes</button><h3>History</h3>${(b.history || []).map(h => `<p class="small">${esc(h.status)} · ${esc(h.time)}</p>`).join('')}`);
   }
 
   function complaintTable(rows) {
@@ -675,13 +922,61 @@
     return `<h1>Demo Data Management</h1><div class="cards"><div class="card"><h3>Load sample data</h3><p>Generate sample customers, bookings, collectors and complaints for a pitch demo. Clearly labelled demo records.</p><button class="primary" onclick="app.sampleData()">Load Sample Data</button></div><div class="card"><h3>Reset demo database</h3><p>Reset LocalStorage demo collections to initial demo accounts and empty records.</p><button class="danger" onclick="app.reset()">Reset Demo Data</button></div></div><div class="notice" style="margin-top:18px">All records are stored in this browser's LocalStorage. Do not use real customer data.</div>`;
   }
 
-  function collectorPage() {
+  function collectorSwitcherHtml(activeCid) {
+    return `<div class="panel collector-switcher">
+      <div class="between" style="margin-bottom:10px">
+        <div>
+          <strong style="color:var(--forest);font-size:14px">Demo Collector Accounts</strong>
+          <p class="small muted" style="margin:2px 0 0">Switch between all 3 collectors to see who has pickups assigned.</p>
+        </div>
+      </div>
+      <div class="collector-demo-list">
+        ${COLS.map(c => {
+          const st = collectorStats(c.id);
+          const isCurrent = c.id === activeCid;
+          return `<button type="button" class="collector-switch-btn ${isCurrent ? 'active' : ''}" onclick="app.quickCollector('${c.id}')">
+            <div style="text-align:left;min-width:0">
+              <b>${esc(c.name)}</b> <span class="small">(${esc(c.id)})</span>
+              <div class="small muted" style="overflow-wrap:anywhere">${esc(c.email)}</div>
+            </div>
+            <span class="badge ${st.active ? 'Assigned' : ''}">${st.total} assigned</span>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>`;
+  }
+
+  function collectorPage(page = 'collector') {
     let u = current(),
       cid = u.collectorId || 'COL-001',
       my = db.bookings.filter(b => b.collectorId === cid),
       todaybook = my.filter(b => b.date === today() && b.status !== 'Completed'),
       completed = my.filter(b => b.status === 'Completed');
-    return dashShell([['collector', '▦ My pickups'], ['collectorprofile', '♙ Collector profile']], 'collector', `<div class="dashhead"><div><h1>Collector Dashboard</h1><p class="muted" style="margin:6px 0 0">${esc(u.name)} · ${cid}</p></div></div><div class="stats"><div class="stat"><div class="num">${todaybook.length}</div><div class="label">Today's assigned pickups</div></div><div class="stat"><div class="num">${my.filter(b => b.status !== 'Completed' && b.date > today()).length}</div><div class="label">Upcoming pickups</div></div><div class="stat"><div class="num">${completed.length}</div><div class="label">Completed</div></div></div><h2>My assignments</h2>${my.length ? my.slice().reverse().map(b => collectorCard(b)).join('') : '<div class="empty">No pickups assigned to you.</div>'}`);
+    let body = '';
+    if (page === 'collectorprofile') {
+      const st = collectorStats(cid);
+      body = `<div class="dashhead"><div><h1>Collector Profile</h1><p class="muted" style="margin:6px 0 0">${esc(u.name)} · ${esc(cid)}</p></div></div>
+        <div class="panel" style="margin-bottom:18px">
+          <div class="cards">
+            <div><span class="small muted">Full Name</span><p style="margin:4px 0 0"><b>${esc(u.name)}</b></p></div>
+            <div><span class="small muted">Collector ID</span><p style="margin:4px 0 0"><b>${esc(cid)}</b></p></div>
+            <div><span class="small muted">Demo Email</span><p style="margin:4px 0 0"><b>${esc(u.email)}</b></p></div>
+            <div><span class="small muted">Phone</span><p style="margin:4px 0 0"><b>${esc(u.phone || '—')}</b></p></div>
+          </div>
+          <div class="stats" style="margin-top:18px;margin-bottom:0">
+            <div class="stat"><div class="num">${st.total}</div><div class="label">Total assigned</div></div>
+            <div class="stat"><div class="num">${st.active}</div><div class="label">Active pickups</div></div>
+            <div class="stat"><div class="num">${st.completed}</div><div class="label">Completed</div></div>
+          </div>
+        </div>
+        ${collectorSwitcherHtml(cid)}`;
+    } else {
+      body = `<div class="dashhead"><div><h1>Collector Dashboard</h1><p class="muted" style="margin:6px 0 0">${esc(u.name)} · ${esc(cid)} · ${esc(u.email)}</p></div></div>
+        ${collectorSwitcherHtml(cid)}
+        <div class="stats" style="margin-top:18px"><div class="stat"><div class="num">${todaybook.length}</div><div class="label">Today's assigned pickups</div></div><div class="stat"><div class="num">${my.filter(b => b.status !== 'Completed' && b.date > today()).length}</div><div class="label">Upcoming pickups</div></div><div class="stat"><div class="num">${completed.length}</div><div class="label">Completed</div></div></div>
+        <h2>My assignments</h2>${my.length ? my.slice().reverse().map(b => collectorCard(b)).join('') : `<div class="empty">No pickups assigned to ${esc(u.name)} (${esc(cid)}) yet.</div>`}`;
+    }
+    return dashShell([['collector', '▦ My pickups'], ['collectorprofile', '♙ Collector profile']], page, body);
   }
 
   function collectorCard(b) {
@@ -710,11 +1005,12 @@
       b.status = 'Completed';
       b.collectorNotes = f.get('notes');
       b.history.push({ status: 'Completed', time: dt() });
+      const awarded = awardCompletionPoints(b);
       let photo = $('#photo').files[0] ? $('#preview').querySelector('img')?.src || null : null;
       db.verificationRecords.push({ bookingId: b.id, collectorId: b.collectorId, otpResult: 'verified-demo', timestamp: dt(), photo, notes: b.collectorNotes });
       save();
       document.querySelector('.modalbg').remove();
-      toast('Pickup verified and completed');
+      toast(awarded ? 'Pickup verified and completed (+10 Green Points awarded)' : 'Pickup verified and completed');
       render();
     };
   }
@@ -812,7 +1108,7 @@
     } else if (u.role === 'admin') {
       $('#app').innerHTML = adminPage(state.page || 'admin');
     } else {
-      $('#app').innerHTML = collectorPage();
+      $('#app').innerHTML = collectorPage(state.page || 'collector');
     }
     bind();
     initEffects();
@@ -898,21 +1194,37 @@
 
     let as = $('#adminSearch'), af = $('#adminFilter'), ad = $('#adminDate');
     if (as || af || ad) {
-      let run = () => $('#adminTable')?.querySelectorAll('tr[data-search]').forEach(el => el.classList.toggle('hide', !el.dataset.search.includes((as?.value || '').toLowerCase()) || (af?.value && el.dataset.status !== af.value) || (ad?.value && el.dataset.date !== ad.value)));
+      let run = () => $('#adminTable')?.querySelectorAll('tr[data-search]').forEach(el => el.classList.toggle('hide', !el.dataset.search.includes((as?.value || '').toLowerCase()) || (ad?.value && el.dataset.date !== ad.value)));
       as?.addEventListener('input', run);
-      af?.addEventListener('change', run);
+      af?.addEventListener('change', () => {
+        state.adminBookingFilter = af.value;
+        render();
+      });
       ad?.addEventListener('change', run);
+    }
+
+    let custSearch = $('#customerSearch');
+    if (custSearch) {
+      custSearch.addEventListener('input', () => {
+        const q = custSearch.value.toLowerCase();
+        $('#customerTable')?.querySelectorAll('tr[data-search]').forEach(el => el.classList.toggle('hide', !el.dataset.search.includes(q)));
+      });
     }
 
     let cs = $('#complaintSearch'), cfilt = $('#complaintFilter');
     if (cs || cfilt) {
-      let run = () => $('#complaintTable')?.querySelectorAll('tr[data-search]').forEach(el => el.classList.toggle('hide', !el.dataset.search.includes((cs?.value || '').toLowerCase()) || (cfilt?.value && el.dataset.status !== cfilt.value)));
+      let run = () => $('#complaintTable')?.querySelectorAll('tr[data-search]').forEach(el => el.classList.toggle('hide', !el.dataset.search.includes((cs?.value || '').toLowerCase())));
       cs?.addEventListener('input', run);
-      cfilt?.addEventListener('change', run);
+      cfilt?.addEventListener('change', () => {
+        state.adminComplaintFilter = cfilt.value;
+        render();
+      });
     }
   }
 
   function page(p) {
+    if (p === 'adminbookings') state.adminBookingFilter = '';
+    if (p === 'admincomplaints') state.adminComplaintFilter = '';
     state.page = p;
     state.dashMenuOpen = false;
     render();
@@ -936,9 +1248,10 @@
     if (b.status !== status) b.history.push({ status, time: dt() });
     b.status = status;
     b.adminNotes = $('#adminNotes').value;
+    const awarded = status === 'Completed' ? awardCompletionPoints(b) : false;
     save();
     document.querySelector('.modalbg').remove();
-    toast('Booking updated');
+    toast(awarded ? 'Booking updated (+10 Green Points awarded)' : 'Booking updated');
     render();
   }
 
@@ -1003,13 +1316,14 @@
     render();
   }
 
-  function reward() {
-    let u = current();
-    u.points = (u.points || 0) + 10;
-    db.rewards.push({ userId: u.id, points: 10, type: 'Correct segregation', date: dt() });
-    save();
-    toast('+10 Green Points (demo)');
-    render();
+  function awardCompletionPoints(b) {
+    if (!b || b.pointsAwarded) return false;
+    const customer = db.users.find(u => u.id === b.userId);
+    if (!customer) return false;
+    customer.points = (customer.points || 0) + 10;
+    b.pointsAwarded = true;
+    db.rewards.push({ userId: customer.id, bookingId: b.id, points: 10, type: 'Pickup completed', date: dt() });
+    return true;
   }
 
   window.app = {
@@ -1021,8 +1335,10 @@
     closeNav,
     toggleDashMenu,
     quick,
+    quickCollector,
     logout,
     page,
+    openAdminView,
     track,
     cancelBooking,
     adminDetail,
@@ -1034,7 +1350,6 @@
     saveCollectorNotes,
     subscribe,
     cancelSub,
-    reward,
     sampleData,
     reset
   };
